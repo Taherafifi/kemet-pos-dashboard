@@ -526,6 +526,8 @@ async function doUnblock(hwid) {
 </body>
 </html>`;
 
-app.listen(PORT, '0.0.0.0', () => {
+if (require.main === module) app.listen(PORT, '0.0.0.0', () => {
   console.log('KEMET Dashboard running on port ' + PORT);
 });
+
+module.exports = app;
