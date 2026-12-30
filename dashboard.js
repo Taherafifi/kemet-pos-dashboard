@@ -224,26 +224,26 @@ app.post('/api/license/checkin', async (req, res) => {
     const version = String((req.body && req.body.version) || '');
     if (!hwid) return res.status(400).json({ ok: false, error: 'hwid required' });
     const blocked = (await fetchBlocklist()).includes(hwid);
-    const minVersion = process.env.MIN_CLIENT_VERSION || '';
-    // Best-effort last-seen record in device gist (never fail checkin on gist errors).
+    const minVersion = process.env.MIN_CLIENT_VERSION || ''; let saved = false; let saveError = ''; let deviceFile = 'device_' + hwid + '.json';
+    // Record last-seen as device_<HWID>.json in DEVICE_GIST_ID using GITHUB_TOKEN (the format /api/devices reads). Never fail checkin on gist errors, but report saved/saveError.
     try {
       const g = await githubAPI('GET', '/gists/' + DEVICE_GIST_ID);
       const files = (g && g.files) || {};
-      const name = Object.keys(files)[0];
-      if (name) {
-        let devices = {};
-        try { devices = JSON.parse(files[name].content || '{}'); } catch (e) {}
-        if (Array.isArray(devices)) devices = {};
-        devices[hwid] = Object.assign({}, devices[hwid], {
-          hwid, lastSeen: new Date().toISOString(), version: version || undefined,
-          deviceName: (req.body && req.body.deviceName) || (devices[hwid] && devices[hwid].deviceName) || undefined,
+      const name = Object.keys(files).find(n => n.startsWith('device_') && n.endsWith('.json') && normalizeHwid(n.slice(7, -5)) === hwid) || deviceFile; deviceFile = name;
+      if (!GITHUB_TOKEN) { saveError = 'GITHUB_TOKEN is not configured'; } else {
+        let existing = {};
+        try { existing = JSON.parse((files[name] && files[name].content) || '{}'); } catch (e) {}
+        if (!existing || Array.isArray(existing) || typeof existing !== 'object') existing = {};
+        const device = Object.assign({}, existing, {
+          hwid: existing.hwid || hwid, lastSeen: new Date().toISOString(), lastOnline: new Date().toISOString(), version: version || existing.version || undefined, clientName: (req.body && (req.body.clientName || req.body.name)) || existing.clientName || undefined, computerName: (req.body && (req.body.computerName || req.body.deviceName)) || existing.computerName || undefined, platform: (req.body && req.body.platform) || existing.platform || undefined,
+          deviceName: (req.body && req.body.deviceName) || existing.deviceName || undefined,
           blocked,
         });
-        await githubAPI('PATCH', '/gists/' + DEVICE_GIST_ID, { files: { [name]: { content: JSON.stringify(devices, null, 2) } } });
+        const patch = await githubAPI('PATCH', '/gists/' + DEVICE_GIST_ID, { files: { [name]: { content: JSON.stringify(device, null, 2) } } }); if (patch && patch.files && patch.files[name]) { saved = true; } else { saveError = (patch && patch.message) || 'GitHub gist update failed'; }} } });
       }
-    } catch (e) { /* ignore */ }
+    } catch (e) { saveError = String((e && e.message) || e); }
     res.json({
-      ok: true, blocked, serverTime: new Date().toISOString(),
+      ok: true, blocked, saved, deviceFile, ...(saveError ? { saveError } : {}), serverTime: new Date().toISOString(),
       ...(blocked ? { message: 'This device has been blocked. Contact support.', reason: 'blocked' } : {}),
       ...(minVersion ? { minVersion, upgradeRequired: versionLt(version, minVersion) } : {}),
     });
