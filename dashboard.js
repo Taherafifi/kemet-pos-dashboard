@@ -239,7 +239,7 @@ app.post('/api/license/checkin', async (req, res) => {
           deviceName: (req.body && req.body.deviceName) || existing.deviceName || undefined,
           blocked,
         });
-        const patch = await githubAPI('PATCH', '/gists/' + DEVICE_GIST_ID, { files: { [name]: { content: JSON.stringify(device, null, 2) } } }); if (patch && patch.files && patch.files[name]) { saved = true; } else { saveError = (patch && patch.message) || 'GitHub gist update failed'; }} } });
+        const patch = await githubAPI('PATCH', '/gists/' + DEVICE_GIST_ID, { files: { [name]: { content: JSON.stringify(device, null, 2) } } }); if (patch && patch.files && patch.files[name]) { saved = true; } else { saveError = (patch && patch.message) || 'GitHub gist update failed'; }
       }
     } catch (e) { saveError = String((e && e.message) || e); }
     res.json({
