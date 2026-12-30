@@ -214,7 +214,7 @@ app.get('/', (req, res) => {
   res.send(DASHBOARD_HTML);
 });
 
-const DASHBOARD_HTML = `<!DOCTYPE html>
+const DASHBOARD_HTML = String.raw `<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="UTF-8">
