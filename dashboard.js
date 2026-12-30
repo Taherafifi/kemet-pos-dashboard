@@ -190,6 +190,66 @@ app.post('/api/unblock', async (req, res) => {
   }
 });
 
+// ── License checkin (device self-report; enforces blocklist + records last seen) ──
+// POST /api/license/checkin { hwid, version, deviceName? } -> { ok, blocked, message?, reason?, serverTime, minVersion? }
+// GET  /api/license/blocklist.json -> { blocked: ["HWID", ...], updatedAt }  (public, for offline-capable client check)
+// Optional env: MIN_CLIENT_VERSION (e.g. "1.4.0") forces upgrade message when client is older.
+function normalizeHwid(v) { return String(v || '').trim().replace(/[\s\-]/g, '').toUpperCase(); }
+function versionLt(a, b) {
+  const pa = String(a || '0').split('.').map(n => parseInt(n, 10) || 0);
+  const pb = String(b || '0').split('.').map(n => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    if ((pa[i] || 0) < (pb[i] || 0)) return true;
+    if ((pa[i] || 0) > (pb[i] || 0)) return false;
+  }
+  return false;
+}
+async function fetchBlocklist() {
+  try {
+    const g = await githubAPI('GET', '/gists/' + BLOCKLIST_GIST_ID);
+    const files = (g && g.files) || {};
+    const first = files[Object.keys(files)[0]];
+    const data = JSON.parse((first && first.content) || '{}');
+    const list = Array.isArray(data) ? data : (data.blocked || data.blocklist || []);
+    return list.map(x => normalizeHwid(typeof x === 'string' ? x : (x && x.hwid))).filter(Boolean);
+  } catch (e) { return []; }
+}
+app.get('/api/license/blocklist.json', async (req, res) => {
+  res.set('Cache-Control', 'public, max-age=60');
+  res.json({ blocked: await fetchBlocklist(), updatedAt: new Date().toISOString() });
+});
+app.post('/api/license/checkin', async (req, res) => {
+  try {
+    const hwid = normalizeHwid(req.body && req.body.hwid);
+    const version = String((req.body && req.body.version) || '');
+    if (!hwid) return res.status(400).json({ ok: false, error: 'hwid required' });
+    const blocked = (await fetchBlocklist()).includes(hwid);
+    const minVersion = process.env.MIN_CLIENT_VERSION || '';
+    // Best-effort last-seen record in device gist (never fail checkin on gist errors).
+    try {
+      const g = await githubAPI('GET', '/gists/' + DEVICE_GIST_ID);
+      const files = (g && g.files) || {};
+      const name = Object.keys(files)[0];
+      if (name) {
+        let devices = {};
+        try { devices = JSON.parse(files[name].content || '{}'); } catch (e) {}
+        if (Array.isArray(devices)) devices = {};
+        devices[hwid] = Object.assign({}, devices[hwid], {
+          hwid, lastSeen: new Date().toISOString(), version: version || undefined,
+          deviceName: (req.body && req.body.deviceName) || (devices[hwid] && devices[hwid].deviceName) || undefined,
+          blocked,
+        });
+        await githubAPI('PATCH', '/gists/' + DEVICE_GIST_ID, { files: { [name]: { content: JSON.stringify(devices, null, 2) } } });
+      }
+    } catch (e) { /* ignore */ }
+    res.json({
+      ok: true, blocked, serverTime: new Date().toISOString(),
+      ...(blocked ? { message: 'This device has been blocked. Contact support.', reason: 'blocked' } : {}),
+      ...(minVersion ? { minVersion, upgradeRequired: versionLt(version, minVersion) } : {}),
+    });
+  } catch (e) { res.status(500).json({ ok: false, error: String(e && e.message || e) }); }
+});
+
 // OTA push via GitHub API (no local files needed)
 app.post('/api/push-update', async (req, res) => {
   try {
